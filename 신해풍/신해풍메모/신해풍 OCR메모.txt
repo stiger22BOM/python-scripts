@@ -1,0 +1,21 @@
+*전송1파일에1,2,3행 글꼴,서식,줄간격은 그대로 유지해야함
+
+1. 신해풍비엘 폴더를 검색하여 PDF 파일이 OCR기능을 이용하여  
+Shipper (송하인),Consignee (수하인),,B/L No. ,수량 (Quantity) ,무게 (Weight), CBM (Measurement) ,품목 (Description) ,선박명,항차,Incoterms, NOTIFY PARTY를 추출하여 전송1 파일에 매칭
+
+Shipper (송하인) = AF4 부터
+Shipper (송하인주소)=AG4부터
+Consignee (수하인)=AL4 부터
+Consignee (수하인주소)=AM4 부터
+B/L No. =M4 부터
+수량 (Quantity) =S4 부터
+무게 (Weight)=U4부터
+CBM (Measurement) =V4부터
+품목 (Description) =W4부터
+선박명=F4부터
+항차=G4부터
+Incoterms=P4부터
+NOTIFY PARTY=AR4 부터 행란수만큼 "SAMES AS CONSIGNEE"입력
+PDF 파일당 하나씩 입력해주고 T4부터 행란수만큼 "GT"입력 ,Z4부터 행란수만큼 "LCL" 입력 
+C4부터 당일 날짜 YYYY-MM-DD 행란수만큼 입력, D4부터 다음날 날짜  YYYY-MM-DD 행란수만큼 입력
+할수 있는 코딩을 짜줘
