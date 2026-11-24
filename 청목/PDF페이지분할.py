@@ -1,7 +1,7 @@
 """PDF 페이지별 분할: 폴더 안의 PDF를 페이지마다 파일 1개로 나눈다.
 
 사용법
-  python PDF페이지분할.py                  -> 이 파일 옆의 'PDF 분리' 폴더 안 모든 PDF를 분할
+  python PDF페이지분할.py                  -> 이 파일 옆의 'PDF 분리' 폴더(없으면 이 파일이 있는 폴더) 안 모든 PDF를 분할
   python PDF페이지분할.py 경로\\파일.pdf     -> 지정한 PDF 하나만 분할
   python PDF페이지분할.py 경로\\폴더         -> 지정한 폴더 안의 모든 PDF 분할
 
@@ -14,7 +14,8 @@ from pathlib import Path
 from pypdf import PdfReader, PdfWriter
 
 BASE = Path(__file__).resolve().parent
-DEFAULT_DIR = BASE / "PDF 분리"
+# 'PDF 분리' 하위 폴더가 있으면 그것을, 없으면 스크립트가 있는 폴더 자체를 대상으로 한다
+DEFAULT_DIR = BASE / "PDF 분리" if (BASE / "PDF 분리").is_dir() else BASE
 
 
 def split_pdf(pdf_path: Path, out_root: Path) -> int:
