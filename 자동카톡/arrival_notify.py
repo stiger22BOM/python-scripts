@@ -128,22 +128,20 @@ def build(today, c):
     return (out, path), None
 
 
-def make_message(out, c):
-    lines = [c["prefix"], ""]
-    for d, g in out.groupby("입항일"):
-        lines.append(f"■ {d:%Y-%m-%d}({WD[d.weekday()]}) 총 {len(g)}건")
-        for _, r in g.iterrows():
-            parts = [r["화주명"], f"CT {r['CT수량']}"]
-            if "선박명" in g: parts.append(r["선박명"])
-            if "항차" in g: parts.append(f"항차 {r['항차']}")
-            if "입항시간" in g: parts.append(f"입항 {r['입항시간']}")
-            lines.append(" - " + " / ".join(parts))
-        lines.append("")
-    return "\n".join(lines).rstrip()
+def make_messages(out, c):
+    """화주(CLP B열)별 1통: [(key, room, msg)]"""
+    items = []
+    tpl = "\n".join(c["template"])
+    for _, r in out.iterrows():
+        d = r["입항일"]
+        msg = tpl.format(화주명=r["화주명"], 입항수량=r["CT수량"], 입항날짜=f"{d:%Y-%m-%d}")
+        room = c["room"] if c.get("room_mode", "group") == "group" else r["화주명"].replace("-CO", "").strip()
+        items.append({"key": f"{d}|{r['화주명']}", "room": room, "msg": msg})
+    return items
 
 
 def paths(today):
-    return (os.path.join(OUT, f"입항내역_{today}.xlsx"), os.path.join(OUT, f"메시지_{today}.txt"))
+    return (os.path.join(OUT, f"입항내역_{today}.xlsx"), os.path.join(OUT, f"메시지_{today}.json"))
 
 
 def prepare(today=None):
@@ -156,30 +154,26 @@ def prepare(today=None):
         report(f"❌ 전송 불가 - {err}")
         return False
     out, src = res
-    xl, tx = paths(today)
+    xl, js = paths(today)
     out.to_excel(xl, index=False)
-    msg = make_message(out, c)
-    with open(tx, "w", encoding="utf-8") as f:
-        f.write(msg)
-    report(f"✔ 준비 완료: {len(out)}건 (원본 {os.path.basename(src)}) -> {os.path.basename(xl)}")
+    items = make_messages(out, c)
+    with open(js, "w", encoding="utf-8") as f:
+        json.dump(items, f, ensure_ascii=False, indent=1)
+    report(f"✔ 준비 완료: {len(items)}건 (원본 {os.path.basename(src)}) -> {os.path.basename(xl)}")
     return True
 
 
-def sent_today(today):
+def load_log():
     try:
         with open(LOG, encoding="utf-8") as f:
-            return str(today) in json.load(f)
+            return json.load(f)
     except (FileNotFoundError, ValueError):
-        return False
+        return {}
 
 
-def mark_sent(today, room):
-    try:
-        with open(LOG, encoding="utf-8") as f:
-            log = json.load(f)
-    except (FileNotFoundError, ValueError):
-        log = {}
-    log[str(today)] = {"room": room, "at": f"{dt.datetime.now():%H:%M:%S}"}
+def mark_sent(today, key):
+    log = load_log()
+    log.setdefault(str(today), []).append(key)
     with open(LOG, "w", encoding="utf-8") as f:
         json.dump(log, f, ensure_ascii=False, indent=1)
 
@@ -200,23 +194,30 @@ def send(dry=False):
     if not is_workday(today, c):
         report(f"{today} 휴무일: 전송 안 함")
         return
-    if sent_today(today) and not dry:
-        report(f"⏭ {today} 이미 전송됨: 중복 전송 방지")
-        return
-    _, tx = paths(today)
-    if not os.path.exists(tx) and not prepare(today):
-        return  # 사유는 prepare에서 보고됨 (자료 없으면 전송하지 않음)
-    with open(tx, encoding="utf-8") as f:
-        msg = f.read()
-    if dry:
-        print(f"--- DRY RUN → {c['room']} ---\n{msg}")
-        return
-    try:
-        send_kakao(c["room"], msg)
-        mark_sent(today, c["room"])
-        report(f"✅ 전송 성공 -> {c['room']}")
-    except Exception as e:
-        report(f"❌ 전송 실패 -> {c['room']}: {e}")
+    _, js = paths(today)
+    if not os.path.exists(js) and not prepare(today):
+        return  # 자료 없으면 전송하지 않음 (사유는 prepare에서 보고)
+    with open(js, encoding="utf-8") as f:
+        items = json.load(f)
+    done = set(load_log().get(str(today), []))
+    ok = fail = skip = 0
+    for it in items:
+        if it["key"] in done and not dry:
+            skip += 1
+            continue
+        if dry:
+            print(f"--- DRY RUN → {it['room']} ---\n{it['msg']}\n")
+            continue
+        try:
+            send_kakao(it["room"], it["msg"])
+            mark_sent(today, it["key"])
+            ok += 1
+            report(f"✅ 전송 성공 [{it['key']}] -> {it['room']}")
+        except Exception as e:
+            fail += 1
+            report(f"❌ 전송 실패 [{it['key']}] -> {it['room']}: {e}")
+    if not dry:
+        report(f"📋 결과: 성공 {ok} / 실패 {fail} / 중복건너뜀 {skip} (전체 {len(items)})")
 
 
 def main():
