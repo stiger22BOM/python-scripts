@@ -1,0 +1,19 @@
+{
+  "_설명": "excel_path=입항 엑셀(읽기 전용으로만 엶), sheet=시트명, columns=헤더명 후보(실제 헤더에 맞게 추가), days_back/days_ahead=오늘 기준 포함할 날짜 범위, send_time=--loop 실행 시 평일 전송 시각",
+  "excel_path": "\\\\Bomyoung\\업무서류\\선박알림\\보명 입항알림.xlsx",
+  "sheet": "입항목록",
+  "room": "보명-동신 컨테이너 현황",
+  "send_time": "09:00",
+  "days_back": 3,
+  "days_ahead": 0,
+  "header_search_rows": 15,
+  "columns": {
+    "date": ["입항일", "입항일자", "날짜", "일자", "ETA", "입항예정일"],
+    "mbl": ["M/BL", "MBL", "M/BL NO", "MBL NO", "M B/L", "MBL번호"],
+    "container": ["컨테이너 번호", "컨테이너번호", "컨테이너", "CNTR", "CNTR NO", "CONTAINER", "CONTAINER NO"],
+    "count": ["건수", "수량", "QTY", "개수"],
+    "terminal": ["터미널", "양하지", "하역지", "TERMINAL", "도착항", "입항지"]
+  },
+  "lookup_cache_minutes": 20,
+  "providers": ["incheon_icon", "pnct", "pdpt"]
+}
