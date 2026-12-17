@@ -2,6 +2,7 @@
 
 pip install pandas openpyxl pyautogui pyperclip schedule holidays
   python arrival_notify.py              # 상주 실행: 08:50 준비, 09:00 전송
+  python arrival_notify.py --pick       # CLP 엑셀 선택(경로 저장)
   python arrival_notify.py --prepare    # 자료 확인/엑셀/메시지 작성만 (전송 안 함)
   python arrival_notify.py --send       # 지금 전송 (준비 안 됐으면 준비 후 전송)
   python arrival_notify.py --send --dry # 전송 직전까지만 (메시지 출력)
@@ -52,63 +53,91 @@ def is_workday(d, c):
     return True
 
 
-def pick(df, names):
-    for n in names:
-        if n in df.columns:
-            return n
-    return None
+def find_clp(c):
+    """CLP 파일 경로: clp_path(파일 또는 폴더). 비어 있으면 --pick 으로 선택."""
+    p = c.get("clp_path", "")
+    if p and not os.path.isabs(p):
+        p = os.path.join(BASE, p)
+    if p and os.path.isdir(p):
+        fs = [f for f in glob.glob(os.path.join(p, c.get("clp_glob", "*CLP*.xls*")))
+              if not os.path.basename(f).startswith("~$")]
+        p = max(fs, key=os.path.getmtime) if fs else ""
+    return p if p and os.path.isfile(p) else None
 
 
-def load(c):
-    d = c["input_dir"] if os.path.isabs(c["input_dir"]) else os.path.join(BASE, c["input_dir"])
-    files = [f for f in glob.glob(os.path.join(d, c["input_glob"])) if not os.path.basename(f).startswith("~$")]
-    if not files:
-        return None, "입항 자료 파일 없음"
-    path = max(files, key=os.path.getmtime)
-    df = pd.read_excel(path, dtype=object)
-    df.columns = [str(x).strip() for x in df.columns]
-    cols = {k: pick(df, v) for k, v in c["columns"].items()}
-    if not cols["vessel"] or not cols["date"]:
-        return None, f"필수 컬럼(선박명/입항일) 못 찾음: {path} / 헤더={list(df.columns)}"
-    return (df, cols, path), None
+def pick_clp():
+    """파일 선택 창에서 CLP 엑셀을 골라 arrival_config.json 에 저장"""
+    import tkinter as tk
+    from tkinter import filedialog
+    root = tk.Tk(); root.withdraw()
+    p = filedialog.askopenfilename(title="CLP 엑셀 선택", filetypes=[("Excel", "*.xlsx *.xlsm *.xls")])
+    if not p:
+        print("선택 취소")
+        return
+    c = cfg(); c["clp_path"] = p
+    with open(os.path.join(BASE, "arrival_config.json"), "w", encoding="utf-8") as f:
+        json.dump(c, f, ensure_ascii=False, indent=2)
+    print(f"CLP 경로 저장: {p}")
 
 
 def build(today, c):
-    got, err = load(c)
-    if err:
-        return None, err
-    df, cols, path = got
-    rows = []
-    for _, r in df.iterrows():
-        raw = r[cols["date"]]
-        ts = pd.to_datetime(raw, errors="coerce")
-        if pd.isna(ts):
+    """CLP 엑셀에서 날짜(MM-DD) 시트별로 B열 화주명 / C열 CT수량 등을 읽는다."""
+    import openpyxl
+    from openpyxl.utils import column_index_from_string as ci
+    path = find_clp(c)
+    if not path:
+        return None, "CLP 파일을 찾을 수 없음 (python arrival_notify.py --pick 으로 선택)"
+    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    col = {k: (ci(v) if v else None) for k, v in c["columns"].items()}
+    rows, missing = [], []
+    for i in range(c["lookahead_days"] + 1):
+        d = today + dt.timedelta(days=i)
+        if not is_workday(d, c):
             continue
-        t = ""
-        if cols["time"] and not pd.isna(r[cols["time"]]):
-            t = str(r[cols["time"]]).strip()
-            if len(t) >= 5 and t[2] == ":":
-                t = t[:5]
-        elif ts.hour or ts.minute:
-            t = f"{ts:%H:%M}"
-        g = lambda k: ("" if not cols[k] or pd.isna(r[cols[k]]) else str(r[cols[k]]).strip())
-        rows.append({"입항일": ts.date(), "입항시간": t, "선박명": g("vessel"), "항차": g("voyage")})
-    end = today + dt.timedelta(days=c["lookahead_days"])
-    rows = [x for x in rows if today <= x["입항일"] <= end]
+        name = f"{d:%m-%d}"
+        if name not in wb.sheetnames:
+            missing.append(name)
+            continue
+        ws = wb[name]
+        for r in ws.iter_rows(min_row=c["start_row"], values_only=True):
+            cell = lambda k: ("" if not col[k] or col[k] > len(r) or r[col[k] - 1] is None
+                              else str(r[col[k] - 1]).strip())
+            shipper = cell("shipper")
+            if not shipper:
+                if rows and rows[-1]["입항일"] == d:
+                    break  # 표 끝
+                continue
+            if shipper.replace(" ", "") in ("합계", "TOTAL", "Total", "total"):
+                continue
+            qty = cell("qty")
+            try:
+                qty = str(int(float(qty)))
+            except ValueError:
+                pass
+            rows.append({"입항일": d, "화주명": shipper, "CT수량": qty, "선박명": cell("vessel"),
+                         "항차": cell("voyage"), "입항시간": cell("time")})
+    wb.close()
+    if missing:
+        report(f"ℹ 해당 날짜 시트 없음: {', '.join(missing)}")
     if not rows:
-        return None, f"{today}~{end} 입항 예정 내역 없음 ({os.path.basename(path)})"
-    out = pd.DataFrame(rows).sort_values(["입항일", "입항시간", "선박명"])
-    # 비어 있는 값은 임의로 채우지 않고 '확인필요'로 표시
-    out = out.replace("", "확인필요")
+        return None, f"입항 예정 내역 없음 (CLP: {os.path.basename(path)}, 시트 없음: {missing})"
+    out = pd.DataFrame(rows)
+    # 컬럼 지정 안 한 항목은 제외, 지정했는데 빈 값은 임의로 채우지 않고 '확인필요'
+    keep = ["입항일", "화주명", "CT수량"] + [n for n, k in (("선박명", "vessel"), ("항차", "voyage"), ("입항시간", "time")) if col[k]]
+    out = out[keep].replace("", "확인필요")
     return (out, path), None
 
 
 def make_message(out, c):
     lines = [c["prefix"], ""]
     for d, g in out.groupby("입항일"):
-        lines.append(f"■ {d:%Y-%m-%d}({WD[d.weekday()]})")
+        lines.append(f"■ {d:%Y-%m-%d}({WD[d.weekday()]}) 총 {len(g)}건")
         for _, r in g.iterrows():
-            lines.append(f" - {r['선박명']} / 항차 {r['항차']} / 입항시간 {r['입항시간']}")
+            parts = [r["화주명"], f"CT {r['CT수량']}"]
+            if "선박명" in g: parts.append(r["선박명"])
+            if "항차" in g: parts.append(f"항차 {r['항차']}")
+            if "입항시간" in g: parts.append(f"입항 {r['입항시간']}")
+            lines.append(" - " + " / ".join(parts))
         lines.append("")
     return "\n".join(lines).rstrip()
 
@@ -192,7 +221,9 @@ def send(dry=False):
 
 def main():
     a = sys.argv[1:]
-    if "--prepare" in a:
+    if "--pick" in a:
+        pick_clp()
+    elif "--prepare" in a:
         prepare()
     elif "--send" in a:
         send("--dry" in a)

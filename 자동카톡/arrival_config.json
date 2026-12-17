@@ -1,17 +1,13 @@
 {
-  "_설명": "input_dir 안에서 input_glob에 맞는 가장 최근 엑셀을 읽습니다. 컬럼명 후보는 실제 파일 헤더에 맞게 추가하세요.",
-  "input_dir": "입항자료",
-  "input_glob": "*.xls*",
+  "_설명": "clp_path=CLP 엑셀 파일(또는 폴더). --pick 으로 선택 가능. 시트명=MM-DD(당일~lookahead_days 일 후), start_row부터 표 끝까지 읽음. columns는 열 글자(빈칸이면 사용 안 함)",
+  "clp_path": "",
+  "clp_glob": "*CLP*.xls*",
+  "start_row": 5,
   "room": "입항알림 단체방",
   "prefix": "안녕하세요. 금일 기준 입항 예정 내역 전달드립니다.",
-  "lookahead_days": 3,
+  "lookahead_days": 0,
   "prepare_time": "08:50",
   "send_time": "09:00",
   "extra_holidays": [],
-  "columns": {
-    "vessel": ["선박명", "모선명", "VESSEL", "Vessel"],
-    "voyage": ["항차", "VOYAGE", "Voyage", "VOY"],
-    "date":   ["입항일", "입항예정일", "ETA", "입항일자"],
-    "time":   ["입항시간", "입항예정시간", "ETA시간", "시간"]
-  }
+  "columns": {"shipper": "B", "qty": "C", "vessel": "", "voyage": "", "time": ""}
 }
