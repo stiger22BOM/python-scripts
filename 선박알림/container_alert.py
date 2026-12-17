@@ -185,7 +185,7 @@ class Result(dict):
 
     @staticmethod
     def empty(why=""):
-        return Result(vessel=None, status=None, discharged=None, gate_out=None, source=None, note=why)
+        return Result(vessel=None, voyage=None, status=None, discharged=None, gate_out=None, source=None, note=why)
 
 
 def load_providers(c):
@@ -199,8 +199,7 @@ def lookup_all(targets, c, providers=None):
         providers = providers if providers is not None else load_providers(c)
     except ImportError:
         providers = []
-    results = {}
-    for cn in targets:
+    def one(cn):
         res = Result.empty("조회 모듈 없음" if not providers else "")
         for p in providers:
             try:
@@ -208,10 +207,17 @@ def lookup_all(targets, c, providers=None):
             except Exception as e:
                 res["note"] = f"{type(e).__name__}: {e}"
                 continue
-            if r and any(r.get(k) for k in ("vessel", "status", "discharged", "gate_out")):
-                res = Result(Result.empty(), **r)
-                break
-        results[cn] = res
+            if r and any(r.get(k) for k in ("vessel", "voyage", "status", "discharged", "gate_out")):
+                return Result(Result.empty(), **r)
+        return res
+
+    from concurrent.futures import ThreadPoolExecutor
+    keys = list(targets)
+    with ThreadPoolExecutor(max_workers=c.get("lookup_workers", 3)) as ex:  # 사이트가 느려(건당 40~50초) 3건씩 동시 조회
+        results = dict(zip(keys, ex.map(one, keys)))
+    for k, v in results.items():
+        if v.get("note"):
+            report(f"⚠ {k} 조회 오류: {v['note']}")
     return results
 
 
@@ -239,7 +245,8 @@ def make_messages(by_date, results, excluded, d0):
                 x = results.get(r["cntr"]) or Result.empty()
                 extra = " ".join(x for x in (f"{r['count']}건" if r.get("count") else "", f"[{r['note']}]" if r.get("note") else "") if x)
                 lines.append(f"  - {r['cntr']} {extra}".rstrip())
-                lines.append(f"    선박명 {x['vessel'] or UNKNOWN} / 상태 {x['status'] or UNKNOWN}")
+                voy = f" (모선항차 {x['voyage']})" if x.get("voyage") else ""
+                lines.append(f"    선박명 {x['vessel'] or UNKNOWN}{voy} / 상태 {x['status'] or UNKNOWN}")
                 lines.append(f"    양하 완료 {fdt(x['discharged'])} / Gate Out {fdt(x['gate_out'])}")
         lines.append(f"※ 무료 공식 조회 기준, 확인되지 않은 항목은 '{UNKNOWN}'으로 표시")
         msgs.append((f"{d}", "\n".join(lines)))

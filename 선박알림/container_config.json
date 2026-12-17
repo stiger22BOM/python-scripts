@@ -15,5 +15,6 @@
     "부두직",
     "FCL"
   ],
-  "date_row_search": 15
+  "date_row_search": 15,
+  "lookup_workers": 3
 }
