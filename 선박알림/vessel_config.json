@@ -1,0 +1,18 @@
+{
+  "_설명": "room=카톡방 이름(검색어). days=중국 출항 요일, kst/cst=정기 출항시각, hours=평균 항해시간, volatile=true면 지연 알림 4시간(아니면 2시간)",
+  "room": "보명-동신 컨테이너 현황",
+  "list_time": "21:00",
+  "daily_check_time": "21:00",
+  "vessels": [
+    {"name": "NEW GOLDEN BRIDGE V",  "imo": 9145047, "mmsi": 355928000, "from": "위해",   "to": "인천", "days": "일화목", "kst": "23:00", "cst": "22:00", "hours": 12, "volatile": false},
+    {"name": "NEW GOLDEN BRIDGE IX", "imo": 9288617, "mmsi": 352006993, "from": "청도",   "to": "인천", "days": "월수금", "kst": "22:00", "cst": "21:00", "hours": 16, "volatile": false},
+    {"name": "HUADONG PEARL 8",      "imo": 9788318, "mmsi": 374869000, "from": "석도",   "to": "인천", "days": "일화목", "kst": "22:15", "cst": "21:15", "hours": 12, "volatile": false},
+    {"name": "A ROKKO",              "imo": 9977531, "mmsi": 477940600, "from": "연태",   "to": "인천", "days": "일화목", "kst": "23:00", "cst": "22:00", "hours": 16, "volatile": true},
+    {"name": "HANSUNG INCHEON",      "imo": 9159335, "mmsi": 441953000, "from": "위해",   "to": "인천", "days": "월수금", "kst": "23:00", "cst": "22:00", "hours": 13, "volatile": true},
+    {"name": "XIN XIANG XUE LAN",    "imo": 9885714, "mmsi": 414472000, "from": "연태",   "to": "인천", "days": "월수금", "kst": "21:00", "cst": "20:00", "hours": 14, "volatile": false},
+    {"name": "HARMONY YUNGANG",      "imo": 9812810, "mmsi": 352549000, "from": "연운항", "to": "인천", "days": "월목",   "kst": "20:00", "cst": "19:00", "hours": 22, "volatile": false},
+    {"name": "HARRIER",              "imo": 9460057, "mmsi": 309972000, "from": "일조",   "to": "인천", "days": "일수",   "kst": "20:30", "cst": "19:30", "hours": 24, "volatile": true},
+    {"name": "OCEAN BLUE WHALE",     "imo": 9790139, "mmsi": 636017754, "from": "연태",   "to": "평택", "days": "일화목", "kst": "20:45", "cst": "19:45", "hours": 13, "volatile": false},
+    {"name": "NEW GRAND PEACE",      "imo": 9842023, "mmsi": 356828000, "from": "위해",   "to": "평택", "days": "월수금", "kst": "22:15", "cst": "21:15", "hours": 12, "volatile": false}
+  ]
+}
