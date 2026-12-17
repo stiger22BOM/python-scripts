@@ -6,6 +6,7 @@ pip install pandas openpyxl pyautogui pyperclip schedule holidays
   python arrival_notify.py --prepare    # 자료 확인/엑셀/메시지 작성만 (전송 안 함)
   python arrival_notify.py --send       # 지금 전송 (준비 안 됐으면 준비 후 전송)
   python arrival_notify.py --send --dry # 전송 직전까지만 (메시지 출력)
+  (행 지정: --start 5 --end 10 / 실행 때 직접 입력: --ask / 설정파일 start_row,end_row)
   (--date 2026-12-16 을 붙이면 그 날짜 기준으로 실행: 테스트용)
 
 산출물(출력/ 폴더): 입항내역_YYYY-MM-DD.xlsx, 메시지_YYYY-MM-DD.txt
@@ -34,6 +35,25 @@ def today_date():
     if "--date" in a and a.index("--date") + 1 < len(a):
         return dt.date.fromisoformat(a[a.index("--date") + 1])
     return dt.date.today()
+
+
+def row_range(c):
+    """읽을 행 범위. 우선순위: --ask(직접 입력) > --start/--end > 설정파일 start_row/end_row(0=표 끝까지)"""
+    a = sys.argv
+
+    def opt(name):
+        return int(a[a.index(name) + 1]) if name in a and a.index(name) + 1 < len(a) else None
+
+    start = opt("--start") or c.get("start_row", 5)
+    end = opt("--end") or c.get("end_row", 0) or None
+    if "--ask" in a:
+        s = input(f"시작 행 번호 (엔터={start}): ").strip()
+        e = input(f"종료 행 번호 (엔터={end or '표 끝까지'}): ").strip()
+        start = int(s) if s else start
+        end = int(e) if e else end
+    if end and end < start:
+        raise SystemExit(f"❌ 종료 행({end})이 시작 행({start})보다 작습니다.")
+    return start, end
 
 
 def find_sheet(names, d):
@@ -109,6 +129,8 @@ def build(today, c):
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
     col = {k: (ci(v) if v else None) for k, v in c["columns"].items()}
     rows, missing = [], []
+    start, end = row_range(c)
+    report(f"읽을 행: {start}행 ~ {end or '표 끝'}행")
     for i in range(c["lookahead_days"] + 1):
         d = today + dt.timedelta(days=i)
         if not is_workday(d, c):
@@ -118,7 +140,7 @@ def build(today, c):
             missing.append(f"{d:%y.%m.%d}")
             continue
         ws = wb[name]
-        for r in ws.iter_rows(min_row=c["start_row"], values_only=True):
+        for r in ws.iter_rows(min_row=start, max_row=end, values_only=True):
             cell = lambda k: ("" if not col[k] or col[k] > len(r) or r[col[k] - 1] is None
                               else str(r[col[k] - 1]).strip())
             shipper = cell("shipper")
@@ -214,7 +236,9 @@ def send(dry=False):
         report(f"{today} 휴무일: 전송 안 함")
         return
     _, js = paths(today)
-    if not os.path.exists(js) and not prepare(today):
+    # 행/날짜 옵션을 주거나 --dry 이면 항상 새로 읽음 (이전에 만든 메시지 재사용 방지)
+    fresh = dry or any(o in sys.argv for o in ("--start", "--end", "--ask", "--date"))
+    if (fresh or not os.path.exists(js)) and not prepare(today):
         return  # 자료 없으면 전송하지 않음 (사유는 prepare에서 보고)
     with open(js, encoding="utf-8") as f:
         items = json.load(f)
