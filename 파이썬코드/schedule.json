@@ -1,0 +1,7 @@
+{
+  "_설명": "time=HH:MM(24시간), days=요일(월화수목금토일) 비우면 매일, room=카톡 채팅방 검색어, message={date} {time} {weekday} 사용 가능",
+  "jobs": [
+    {"time": "09:00", "days": "월화수목금", "room": "나와의 채팅", "message": "[{date} {weekday}] 오늘 업무 시작 전 확인하세요."},
+    {"time": "17:30", "days": "", "room": "나와의 채팅", "message": "[{date}] 퇴근 전 마감 체크!"}
+  ]
+}
