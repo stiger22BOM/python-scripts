@@ -6,6 +6,7 @@ pip install pandas openpyxl pyautogui pyperclip schedule holidays
   python arrival_notify.py --prepare    # 자료 확인/엑셀/메시지 작성만 (전송 안 함)
   python arrival_notify.py --send       # 지금 전송 (준비 안 됐으면 준비 후 전송)
   python arrival_notify.py --send --dry # 전송 직전까지만 (메시지 출력)
+  (테스트 전송: --room 이경원  → 해당 방으로만 보내고 전송기록은 남기지 않음)
   (행 지정: --start 5 --end 10 / 실행 때 직접 입력: --ask / 설정파일 start_row,end_row)
   (--date 2026-12-16 을 붙이면 그 날짜 기준으로 실행: 테스트용)
 
@@ -35,6 +36,11 @@ def today_date():
     if "--date" in a and a.index("--date") + 1 < len(a):
         return dt.date.fromisoformat(a[a.index("--date") + 1])
     return dt.date.today()
+
+
+def room_override():
+    a = sys.argv
+    return a[a.index("--room") + 1] if "--room" in a and a.index("--room") + 1 < len(a) else None
 
 
 def row_range(c):
@@ -177,6 +183,7 @@ def make_messages(out, c):
         d = r["입항일"]
         msg = tpl.format(화주명=r["화주명"], 입항수량=r["CT수량"], 입항날짜=f"{d:%Y-%m-%d}")
         room = c["room"] if c.get("room_mode", "group") == "group" else r["화주명"].replace("-CO", "").strip()
+        room = room_override() or room
         items.append({"key": f"{d}|{r['화주명']}", "room": room, "msg": msg})
     return items
 
@@ -221,6 +228,15 @@ def mark_sent(today, key):
 
 def send_kakao(room, msg):
     import pyautogui, pyperclip
+    try:  # 카톡 창을 앞으로 (Ctrl+K 는 카톡 창이 활성화돼 있어야 동작)
+        w = [x for x in pyautogui.getWindowsWithTitle("카카오톡") if x.title.strip() == "카카오톡"]
+        if w:
+            if w[0].isMinimized:
+                w[0].restore()
+            w[0].activate()
+            time.sleep(1.0)
+    except Exception:
+        pass
     pyautogui.hotkey("ctrl", "k"); time.sleep(1.5)
     pyperclip.copy(room); pyautogui.hotkey("ctrl", "v"); time.sleep(2.5)
     pyautogui.press("down"); time.sleep(0.5)
@@ -230,20 +246,33 @@ def send_kakao(room, msg):
     pyautogui.press("esc")
 
 
-def send(dry=False):
+def send(dry=False, wait=0):
     today, c = today_date(), cfg()
+    test = "--room" in sys.argv or "--test" in sys.argv  # 테스트: 기록/재사용 파일 안 남김
     if not is_workday(today, c):
         report(f"{today} 휴무일: 전송 안 함")
         return
-    _, js = paths(today)
-    # 행/날짜 옵션을 주거나 --dry 이면 항상 새로 읽음 (이전에 만든 메시지 재사용 방지)
-    fresh = dry or any(o in sys.argv for o in ("--start", "--end", "--ask", "--date"))
-    if (fresh or not os.path.exists(js)) and not prepare(today):
-        return  # 자료 없으면 전송하지 않음 (사유는 prepare에서 보고)
-    with open(js, encoding="utf-8") as f:
-        items = json.load(f)
-    done = set(load_log().get(str(today), []))
+    if test:
+        res, err = build(today, c)
+        if err:
+            report(f"❌ 전송 불가 - {err}")
+            return
+        items, done = make_messages(res[0], c), set()
+        report(f"🧪 테스트 모드: 전송 기록을 남기지 않습니다 ({len(items)}건 -> {room_override() or c['room']})")
+    else:
+        _, js = paths(today)
+        # 행/날짜 옵션을 주거나 --dry 이면 항상 새로 읽음 (이전에 만든 메시지 재사용 방지)
+        fresh = dry or any(o in sys.argv for o in ("--start", "--end", "--ask", "--date"))
+        if (fresh or not os.path.exists(js)) and not prepare(today):
+            return  # 자료 없으면 전송하지 않음 (사유는 prepare에서 보고)
+        with open(js, encoding="utf-8") as f:
+            items = json.load(f)
+        done = set(load_log().get(str(today), []))
     ok = fail = skip = 0
+    if wait and not dry and any(it["key"] not in done for it in items):
+        print(f"\n▶ {wait}초 뒤 전송을 시작합니다. 카카오톡(PC)을 로그인해 두고, 시작 후에는 마우스/키보드를 만지지 마세요.")
+        print("  중단: Ctrl+C 또는 마우스를 화면 왼쪽 위 모서리로")
+        time.sleep(wait)
     for it in items:
         if it["key"] in done and not dry:
             skip += 1
@@ -253,7 +282,8 @@ def send(dry=False):
             continue
         try:
             send_kakao(it["room"], it["msg"])
-            mark_sent(today, it["key"])
+            if not test:
+                mark_sent(today, it["key"])
             ok += 1
             report(f"✅ 전송 성공 [{it['key']}] -> {it['room']}")
         except Exception as e:
@@ -270,7 +300,7 @@ def main():
     elif "--prepare" in a:
         prepare()
     elif "--send" in a:
-        send("--dry" in a)
+        send("--dry" in a, wait=5)
     else:
         import schedule
         c = cfg()
