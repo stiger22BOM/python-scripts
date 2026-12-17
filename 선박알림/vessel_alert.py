@@ -182,21 +182,61 @@ def save_state(st):
         json.dump(st, f, ensure_ascii=False, indent=1)
 
 
-def send_kakao(room, msg):
-    import pyautogui, pyperclip
-    try:  # 카톡 창을 앞으로 (Ctrl+K 는 카톡 창이 활성화돼 있어야 동작)
-        w = [x for x in pyautogui.getWindowsWithTitle("카카오톡") if x.title.strip() == "카카오톡"]
-        if w:
-            if w[0].isMinimized:
-                w[0].restore()
-            w[0].activate()
-            time.sleep(1.0)
+def _fg_title():
+    """현재 맨 앞 창 제목 (Windows 전용, 아니면 None)"""
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        buf = ctypes.create_unicode_buffer(512)
+        u.GetWindowTextW(u.GetForegroundWindow(), buf, 512)
+        return buf.value
     except Exception:
-        pass
+        return None
+
+
+def _activate_kakao(pyautogui):
+    """카톡 메인 창을 찾아 복원하고 맨 앞으로. 실패하면 예외 (엉뚱한 곳에 입력하지 않기 위해)"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+    except Exception:
+        return  # Windows 가 아니면 확인 생략
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(hwnd, _):
+        buf = ctypes.create_unicode_buffer(256)
+        u.GetWindowTextW(hwnd, buf, 256)
+        if buf.value.strip() == "카카오톡":
+            found.append(hwnd)
+        return True
+    u.EnumWindows(cb, 0)
+    if not found:
+        raise RuntimeError("카카오톡 창을 찾지 못함 (PC 카톡 실행/로그인 상태 확인)")
+    for h in found:
+        u.ShowWindow(h, 9)  # SW_RESTORE (최소화/트레이 상태에서 복원)
+        pyautogui.press("alt")
+        u.SetForegroundWindow(h)
+        time.sleep(1.0)
+        if (_fg_title() or "").strip() == "카카오톡":
+            return
+    raise RuntimeError(f"카카오톡 창을 맨 앞으로 가져오지 못함 (현재 맨 앞 창: {_fg_title()!r}). 화면 잠금/다른 창 확인")
+
+
+def send_kakao(room, msg):
+    """카톡 창 활성화 확인 -> 방 검색/열기 -> 방 제목 확인 -> 붙여넣기+Enter.
+    창/방이 확인되지 않으면 아무것도 보내지 않고 예외를 낸다."""
+    import pyautogui, pyperclip
+    _activate_kakao(pyautogui)
     pyautogui.hotkey("ctrl", "k"); time.sleep(1.5)
     pyperclip.copy(room); pyautogui.hotkey("ctrl", "v"); time.sleep(2.5)
     pyautogui.press("down"); time.sleep(0.5)
     pyautogui.press("enter"); time.sleep(2.5)
+    t = _fg_title()
+    if t is not None and room.strip() not in t:
+        pyautogui.press("esc")
+        raise RuntimeError(f"채팅방 '{room}' 이(가) 열리지 않음 (현재 맨 앞 창: {t!r}) - 전송하지 않음")
     pyperclip.copy(msg); pyautogui.hotkey("ctrl", "v"); time.sleep(0.8)
     pyautogui.press("enter"); time.sleep(1.2)
     pyautogui.press("esc"); time.sleep(1.0)
@@ -225,7 +265,7 @@ class Notifier:
         except Exception as e:
             report(f"❌ 전송 실패 [{key}]: {e}")
             return False
-        report(f"✅ 전송 성공 [{key}] -> {self.room}")
+        report(f"✅ 전송 완료 [{key}] -> {self.room} (대상 채팅방 창 확인 후 전송. 카톡에 실제 도착했는지는 방에서 확인)")
         self.st["sent"][key] = f"{dt.datetime.now(KST):%Y-%m-%d %H:%M}"
         if self.record:
             save_state(self.st)
