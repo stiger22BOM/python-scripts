@@ -14,7 +14,7 @@
   python container_alert.py --send --room 이경원   # 테스트 전송(기록 안 남김)
   python container_alert.py --send             # 설정된 방(room)으로 지금 전송
   python container_alert.py --loop             # 평일 send_time 에 자동 전송 (창 켜 둠)
-  옵션: --date 2026-12-18 (기준일 지정)
+  옵션: --date 2026-12-18 (조회할 입항일 지정, 없으면 내일)
 """
 import datetime as dt
 import json
@@ -88,8 +88,51 @@ def to_date(v):
     return None
 
 
+CNTR_FIND = re.compile(r"(?<![A-Z0-9])([A-Z]{4})\s?(\d{7})(?![A-Z0-9])")  # M/BL 안의 같은 패턴 오인 방지
+
+
+def target_date(c):
+    """조회 대상 날짜: --date 지정 > 오늘 + target_offset_days(기본 1=내일). 주말이면 다음 월요일."""
+    if argv_val("--date"):
+        return dt.date.fromisoformat(argv_val("--date"))
+    d = dt.datetime.now(KST).date() + dt.timedelta(days=c.get("target_offset_days", 1))
+    while d.weekday() >= 5:
+        d += dt.timedelta(days=1)
+    return d
+
+
+def parse_cell(text, c):
+    """'JDSNGP1195E1175 / JDSU1640780 / 11건', '동신창고 M/BL / CNTR 9건', 'M/BL / CNTR / 부두직' ..."""
+    raw = re.sub(r"\s+", " ", str(text)).strip()
+    up = raw.upper()
+    m = CNTR_FIND.search(up)
+    cntr = (m.group(1) + m.group(2)) if m else None
+    head = raw[: m.start()] if m else raw
+    tail = raw[m.end():] if m else ""
+    head = head.replace("/", " ").strip()
+    note_parts, mbl = [], ""
+    for tok in head.split():
+        if re.search(r"[가-힣]", tok):
+            note_parts.append(tok)      # 동신창고 등 앞에 붙은 표기
+        else:
+            mbl = (mbl + " " + tok).strip()
+    cnt = re.search(r"(\d+)\s*건", tail)
+    count = int(cnt.group(1)) if cnt else None
+    rest = re.sub(r"\d+\s*건", "", tail).replace("/", " ").strip()
+    label = next((x for x in c.get("skip_labels", ["부두직", "FCL"]) if x.upper() in raw.upper()), None)
+    if rest and not label:
+        note_parts.append(rest)         # 업체명 등
+    why = ""
+    if not cntr:
+        why = f"컨테이너 번호 없음({label})" if label else "컨테이너 번호 없음"
+    elif label:
+        why = label                      # 컨테이너 번호는 있으나 부두직/FCL 표기 -> 조회 제외, 별도 표시
+    return {"mbl": mbl, "cntr": cntr if not why else None, "cntr_no": cntr, "count": count,
+            "note": " ".join(note_parts), "why": why, "cell": raw}
+
+
 def read_rows(c):
-    """엑셀 -> [{row, date, mbl, cntr, count, terminal}]. 헤더를 찾지 못하면 ValueError."""
+    """엑셀(읽기 전용) -> 날짜 열 형식: 1행(날짜) 아래 셀들 -> [{date,row,mbl,cntr,...}]"""
     wb, tmp = open_readonly(c["excel_path"])
     try:
         if c["sheet"] not in wb.sheetnames:
@@ -99,57 +142,35 @@ def read_rows(c):
         wb.close()
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
-    alias = {k: [norm(x) for x in v] for k, v in c["columns"].items()}
-    hdr_i, col = None, {}
-    for i, r in enumerate(data[: c["header_search_rows"]]):
-        found = {}
-        for j, cell in enumerate(r):
-            for k, names in alias.items():
-                if k not in found and norm(cell) in names:
-                    found[k] = j
-        if "container" in found and "mbl" in found:
-            hdr_i, col = i, found
+    hdr_i, dates = None, {}
+    for i, r in enumerate(data[: c.get("date_row_search", 15)]):
+        found = {j: to_date(x) for j, x in enumerate(r) if isinstance(x, (dt.datetime, dt.date))}
+        if len(found) >= 2:
+            hdr_i, dates = i, found
             break
     if hdr_i is None:
-        raise ValueError("헤더(M/BL, 컨테이너 번호)를 찾지 못함 - --inspect 로 확인 후 container_config.json 의 columns 수정")
-    rows, cur_date = [], None
-    g = lambda r, k: (r[col[k]] if k in col and col[k] < len(r) else None)
-    for i, r in enumerate(data[hdr_i + 1:], start=hdr_i + 2):
-        if not any(x not in (None, "") for x in r):
-            continue
-        d = to_date(g(r, "date")) if "date" in col else None
-        if d:
-            cur_date = d  # 날짜가 위 칸에만 적힌 병합/빈칸 형태 대응
-        rows.append({"row": i, "date": d or cur_date,
-                     "mbl": str(g(r, "mbl") or "").strip(),
-                     "cntr_raw": str(g(r, "container") or "").strip(),
-                     "count": g(r, "count"),
-                     "terminal": str(g(r, "terminal") or "").strip()})
+        raise ValueError("날짜가 가로로 적힌 헤더 줄을 찾지 못함 - --inspect 로 확인")
+    rows = []
+    for j, d in dates.items():
+        for i, r in enumerate(data[hdr_i + 1:], start=hdr_i + 2):
+            cell = r[j] if j < len(r) else None
+            if cell in (None, "") or not str(cell).strip():
+                continue
+            p = parse_cell(cell, c)
+            p.update({"date": d, "row": i, "cntr_raw": p["cell"]})
+            rows.append(p)
     return rows
 
 
-def classify(raw):
-    """-> (정규화된 컨테이너 번호 or None, 제외 사유)"""
-    s = re.sub(r"[\s\-]", "", raw).upper()
-    if not s:
-        return None, "컨테이너 번호 없음"
-    if CNTR_RE.match(s):
-        return s, ""
-    return None, f"컨테이너 번호 아님({raw})"
-
-
-def plan(rows, d0, c):
-    """날짜 범위 필터 -> {날짜: [행...]}, 조회 대상 {컨테이너: [(날짜, mbl)]}, 제외 목록"""
-    lo, hi = d0 - dt.timedelta(days=c["days_back"]), d0 + dt.timedelta(days=c["days_ahead"])
+def plan(rows, target):
+    """대상 날짜만 -> {날짜:[행]}, 조회 대상 {컨테이너:[(날짜,mbl)]}, 제외 목록"""
     by_date, targets, excluded = {}, {}, []
     for r in rows:
-        if not r["date"] or not (lo <= r["date"] <= hi):
+        if r["date"] != target:
             continue
-        n, why = classify(r["cntr_raw"])
-        r["cntr"], r["why"] = n, why
         by_date.setdefault(r["date"], []).append(r)
-        if n:
-            targets.setdefault(n, []).append((r["date"], r["mbl"]))
+        if r["cntr"]:
+            targets.setdefault(r["cntr"], []).append((r["date"], r["mbl"]))
         else:
             excluded.append(r)
     return by_date, targets, excluded
@@ -216,7 +237,8 @@ def make_messages(by_date, results, excluded, d0):
                 if not r["cntr"]:
                     continue  # 컨테이너 번호가 아닌 줄은 아래 '조회 제외 항목'에 별도 표시
                 x = results.get(r["cntr"]) or Result.empty()
-                lines.append(f"  - {r['cntr']}")
+                extra = " ".join(x for x in (f"{r['count']}건" if r.get("count") else "", f"[{r['note']}]" if r.get("note") else "") if x)
+                lines.append(f"  - {r['cntr']} {extra}".rstrip())
                 lines.append(f"    선박명 {x['vessel'] or UNKNOWN} / 상태 {x['status'] or UNKNOWN}")
                 lines.append(f"    양하 완료 {fdt(x['discharged'])} / Gate Out {fdt(x['gate_out'])}")
         lines.append(f"※ 무료 공식 조회 기준, 확인되지 않은 항목은 '{UNKNOWN}'으로 표시")
@@ -240,23 +262,24 @@ def load_state():
 
 def run(send=False, record=True, room=None, providers=None):
     c = cfg()
-    d0 = today_kst()
+    d0 = target_date(c)
     try:
         rows = read_rows(c)
     except (ValueError, OSError) as e:
         report(f"❌ 엑셀 읽기 실패: {e}")
         return False
-    by_date, targets, excluded = plan(rows, d0, c)
+    by_date, targets, excluded = plan(rows, d0)
     if not by_date:
-        report(f"{d0} 기준 대상 날짜({c['days_back']}일 전~{c['days_ahead']}일 후) 입항 자료 없음: 전송하지 않음")
+        report(f"{d0} 입항 자료 없음: 전송하지 않음")
         return False
-    report(f"읽기 완료: 날짜 {len(by_date)}개, 조회 대상 컨테이너 {len(targets)}개(중복 제거), 조회 제외 {len(excluded)}줄")
+    n_rows = sum(len(v) for v in by_date.values())
+    report(f"읽기 완료: {d0} {n_rows}줄, 조회 대상 컨테이너 {len(targets)}개(중복 제거), 조회 제외 {len(excluded)}줄")
     results = lookup_all(targets, c, providers)
     msgs = make_messages(by_date, results, excluded, d0)
     ex_note = None
     if excluded:
         ex_note = "[조회 제외 항목]\n" + "\n".join(
-            f"- {r['date']:%m/%d} M/BL {r['mbl'] or '-'} : {r['cntr_raw'] or '(빈칸)'} ({r['why']})" for r in excluded)
+            f"- {r['date']:%m/%d} M/BL {r['mbl'] or '-'} / {r['cntr_no'] or '컨테이너 번호 없음'} : {r['why']}" + (f" ({r['count']}건)" if r.get("count") else "") for r in excluded)
         msgs.append(("excluded", ex_note))
     if not send:
         for k, m in msgs:
