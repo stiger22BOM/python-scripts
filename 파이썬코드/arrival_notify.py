@@ -6,6 +6,7 @@ pip install pandas openpyxl pyautogui pyperclip schedule holidays
   python arrival_notify.py --prepare    # 자료 확인/엑셀/메시지 작성만 (전송 안 함)
   python arrival_notify.py --send       # 지금 전송 (준비 안 됐으면 준비 후 전송)
   python arrival_notify.py --send --dry # 전송 직전까지만 (메시지 출력)
+  (--date 2026-12-16 을 붙이면 그 날짜 기준으로 실행: 테스트용)
 
 산출물(출력/ 폴더): 입항내역_YYYY-MM-DD.xlsx, 메시지_YYYY-MM-DD.txt
 기록: 출력/sent_log.json (중복전송 방지), 출력/report.log (성공/실패 보고)
@@ -25,6 +26,24 @@ LOG = os.path.join(OUT, "sent_log.json")
 REPORT = os.path.join(OUT, "report.log")
 WD = "월화수목금토일"
 os.makedirs(OUT, exist_ok=True)
+
+
+def today_date():
+    """--date YYYY-MM-DD 로 날짜를 지정해 테스트 가능"""
+    a = sys.argv
+    if "--date" in a and a.index("--date") + 1 < len(a):
+        return dt.date.fromisoformat(a[a.index("--date") + 1])
+    return dt.date.today()
+
+
+def find_sheet(names, d):
+    """시트명 형식: 26.12.17목 / 2026.12.17 / 12-17 / 2026-12-17 (뒤에 요일 등이 붙어도 됨)"""
+    pats = (f"{d:%y.%m.%d}", f"{d:%Y.%m.%d}", f"{d:%m-%d}", f"{d:%Y-%m-%d}")
+    for n in names:
+        sn = str(n).strip().replace(" ", "")
+        if any(sn.startswith(p) for p in pats):
+            return n
+    return None
 
 
 def cfg():
@@ -94,9 +113,9 @@ def build(today, c):
         d = today + dt.timedelta(days=i)
         if not is_workday(d, c):
             continue
-        name = f"{d:%m-%d}"
-        if name not in wb.sheetnames:
-            missing.append(name)
+        name = find_sheet(wb.sheetnames, d)
+        if not name:
+            missing.append(f"{d:%y.%m.%d}")
             continue
         ws = wb[name]
         for r in ws.iter_rows(min_row=c["start_row"], values_only=True):
@@ -145,7 +164,7 @@ def paths(today):
 
 
 def prepare(today=None):
-    today, c = today or dt.date.today(), cfg()
+    today, c = today or today_date(), cfg()
     if not is_workday(today, c):
         report(f"{today} 휴무일(주말/공휴일): 실행 안 함")
         return False
@@ -190,7 +209,7 @@ def send_kakao(room, msg):
 
 
 def send(dry=False):
-    today, c = dt.date.today(), cfg()
+    today, c = today_date(), cfg()
     if not is_workday(today, c):
         report(f"{today} 휴무일: 전송 안 함")
         return
